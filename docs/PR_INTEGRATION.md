@@ -67,5 +67,32 @@ formatting boundary. The existing chart now supplies a validated, canonical
 locale, keeping valid preferences and using `en-US` for unsupported tags. All
 eight frontend tests and the production build pass.
 
-The browser assertions are unchanged. A fresh run of the same four browser
-cases remains the acceptance gate for these corrections.
+The reward and locale assertions were retained. The subsequent real browser
+run passed all four cases, but inspection of its 320-pixel screenshot exposed
+left-clipped content that the width-only geometry assertions had missed.
+
+### Phone geometry follow-up
+
+The mode selector was an unshrinkable header flex item, wider than the phone's
+inner header. The surrounding `overflow-hidden` owner can still scroll during
+focus changes. Its children can therefore retain a 320-pixel width while their
+left edges move outside the screen. The existing selector now uses bounded
+phone columns, with its labels sized for those columns. Its switch is a native
+keyboard-operable button. The page's existing scroll owner is focusable for
+keyboard scrolling; no scroll position is forcibly reset and no content is
+hidden to make an assertion pass.
+
+The browser gate now checks each owner and the visible controls against both
+screen edges, checks ancestor horizontal scroll offsets, and repeats these
+checks after real End/Home key scrolling on every exercised route. Intentional
+horizontal tab/timeline owners retain their own scrolling. The 4D check also
+requires the native API receipt, selected control, page state, and painted
+pixels from the single existing canvas before testing reduced motion.
+
+Four geometry tests reproduce the previous gate's false acceptance of shifted
+content, hidden ancestor scrolling, and right-edge overflow. The old function
+fails four assertions in these fixtures; the corrected gate passes all four
+tests, including fitting phone and desktop layouts. All eight frontend tests
+and the production build pass. These local tests do not establish browser
+layout: fresh real-browser results and screenshot inspection remain required
+before accepting this phone correction.

@@ -18,6 +18,8 @@ from urllib.request import urlopen
 
 from playwright.sync_api import expect, sync_playwright
 
+from browser_layout import layout, layout_snapshot, scroll_layout
+
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "browser-proof"
 BASE = "http://127.0.0.1:3000"
@@ -66,20 +68,6 @@ def navigate(page, target, touch):
     else:
         act(page.locator(f'aside a[href="{target}"]'), False)
     expect(page).to_have_url(BASE + target)
-
-
-def layout(page):
-    result = page.evaluate("""() => {
-      const main = document.querySelector('main');
-      const nav = document.querySelector('nav');
-      const box = nav?.getBoundingClientRect();
-      return { viewport: innerWidth, page: document.documentElement.scrollWidth,
-        main: main.clientWidth, mainScroll: main.scrollWidth,
-        nav: box ? {left:box.left,right:box.right,bottom:box.bottom} : null };
-    }""")
-    assert result["page"] <= result["viewport"] + 1, result
-    assert result["mainScroll"] <= result["main"] + 1, result
-    return result
 
 
 def get(context, path):
@@ -136,6 +124,7 @@ def case(browser, name, width, height, touch, reduced, temporary):
             assert math.isclose(get(context, "/api/cefi/account")["mganga_balance"], before - 100, abs_tol=1e-7)
             assert math.isclose(get(context, "/api/defi/wallet/TRD-8F7C-29D1")["mwanjesa_balance"], defi_before + 98, abs_tol=1e-7)
             receipt["walletLayout"] = layout(page)
+            receipt["walletScroll"] = scroll_layout(page)
             page.screenshot(path=str(OUTPUT / (name + "-wallet.png")))
 
             navigate(page, "/trade", touch)
@@ -157,6 +146,7 @@ def case(browser, name, width, height, touch, reduced, temporary):
             assert pending.value.ok, pending.value.text()
             assert math.isclose(get(context, "/api/cefi/account")["mganga_balance"], cash, abs_tol=1e-7)
             receipt["tradeLayout"] = layout(page)
+            receipt["tradeScroll"] = scroll_layout(page)
             navigate(page, "/wallet", touch)
             page.wait_for_timeout(5500)
             receipt["remainingSockets"] = page.evaluate("window.__proofSockets.filter(socket => socket.readyState === WebSocket.OPEN).length")
@@ -180,6 +170,7 @@ def case(browser, name, width, height, touch, reduced, temporary):
             assert pending.value.ok, pending.value.text()
             expect(page.get_by_role("heading", name=relic_name, exact=True)).to_be_visible()
             receipt["relicLayout"] = layout(page)
+            receipt["relicScroll"] = scroll_layout(page)
 
             navigate(page, "/rewards", touch)
             claim = page.get_by_role("button", name="Claim available rewards", exact=True)
@@ -192,15 +183,36 @@ def case(browser, name, width, height, touch, reduced, temporary):
             assert get(context, "/api/rewards/")["total_claimable"] == 0
             assert "undefined" not in page.locator("body").inner_text()
             receipt["rewardsLayout"] = layout(page)
+            receipt["rewardsScroll"] = scroll_layout(page)
 
-            act(page.get_by_role("button", name="4D", exact=True), touch)
+            dimension = page.get_by_role("button", name="4D", exact=True)
+            with page.expect_response(lambda response: response.url.endswith("/api/omniverse/dimension") and response.request.method == "POST") as pending:
+                if touch:
+                    dimension.tap()
+                else:
+                    dimension.focus()
+                    page.keyboard.press("Enter")
+            selected = pending.value.json()
+            assert pending.value.ok and selected["dimension"] == 4, selected
+            expect(dimension).to_have_attribute("aria-pressed", "true")
+            page.wait_for_function("document.querySelector('main').classList.contains('dim-4')")
+            assert get(context, "/api/omniverse/status")["dimension"] == 4
             canvas = page.locator('canvas[aria-hidden="true"]')
             expect(canvas).to_be_visible()
+            page.wait_for_function("""() => {
+              const canvas = document.querySelector('canvas[aria-hidden="true"]');
+              if (!canvas) return false;
+              return canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+                .data.some((value, index) => index % 4 === 3 && value > 0);
+            }""")
             if reduced:
                 first = canvas.evaluate("canvas => canvas.toDataURL()")
                 page.wait_for_timeout(300)
                 assert canvas.evaluate("canvas => canvas.toDataURL()") == first
             assert canvas.count() == 1
+            receipt["dimension"] = selected
+            receipt["dimensionLayout"] = layout(page)
+            receipt["dimensionScroll"] = scroll_layout(page)
             page.screenshot(path=str(OUTPUT / (name + "-result.png")))
             assert not errors, errors
             receipt.update(status="passed", pageErrors=errors, localImageBytes=len(PIXEL),
@@ -211,7 +223,8 @@ def case(browser, name, width, height, touch, reduced, temporary):
                 try:
                     page.screenshot(path=str(OUTPUT / (name + "-failed.png")))
                     (OUTPUT / (name + "-failed.html")).write_text(page.content())
-                    receipt["diagnostics"] = page.evaluate("({url:location.href,active:document.activeElement?.outerHTML,viewport:innerWidth,page:document.documentElement.scrollWidth,main:document.querySelector('main')?.clientWidth,mainScroll:document.querySelector('main')?.scrollWidth})")
+                    receipt["diagnostics"] = {"layout": layout_snapshot(page),
+                        "page": page.evaluate("({url:location.href,active:document.activeElement?.outerHTML,dimension:document.querySelector('main')?.className})")}
                 except Exception as capture_error:
                     receipt["captureError"] = str(capture_error)
         finally:

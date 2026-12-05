@@ -26,6 +26,7 @@ export function DimensionShift() {
         <button
           key={d}
           title={DIMENSION_LABELS[d]}
+          aria-pressed={dimension === d}
           onClick={() => shift(d)}
           className={cn(
             "rounded px-1.5 py-0.5 text-[9px] font-bold transition-all",
