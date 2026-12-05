@@ -96,7 +96,7 @@ jobs:
       - run: npm ci --prefix apps/web --ignore-scripts --no-audit --no-fund
       - run: npm --prefix apps/web test
       - run: npm --prefix apps/web run build
-      - run: python -m pip install -r backend/requirements.txt playwright==1.56.1
+      - run: python -m pip install -r backend/requirements.txt playwright==1.56.0
       - run: python -m playwright install --with-deps chromium
       - name: Navigate desktop, touch phones, and reduced motion against isolated ledgers
         run: python tests/browser_platform.py
