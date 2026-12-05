@@ -8,6 +8,17 @@ import { api, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { toastAction } from "@/hooks/use-toast-action";
 
+function chartLocale(): string {
+  try {
+    // Some host environments expose POSIX tags such as en-US@posix. The
+    // chart forwards its locale to Intl, which accepts canonical BCP 47 tags.
+    const language = typeof navigator === "undefined" ? "en-US" : navigator.language;
+    return Intl.getCanonicalLocales(language)[0] || "en-US";
+  } catch {
+    return "en-US";
+  }
+}
+
 export function SpotTrading() {
   const chartRef = useRef<HTMLDivElement>(null);
   const qc = useQueryClient();
@@ -23,6 +34,7 @@ export function SpotTrading() {
     if (!chartRef.current) return;
     let disposed = false;
     const chart = createChart(chartRef.current, {
+      localization: { locale: chartLocale() },
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#7a8ba3" },
       grid: { vertLines: { color: "rgba(0,242,255,0.05)" }, horzLines: { color: "rgba(0,242,255,0.05)" } },
       width: chartRef.current.clientWidth,

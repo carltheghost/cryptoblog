@@ -47,3 +47,25 @@ npm --prefix contracts test
 The backend fixtures create and reset their own temporary SQLite database. Only the explicit `TESSCHAIN_TEST_DATABASE_URL` option selects a disposable alternate test database; the ordinary `DATABASE_URL` is never used for destructive fixture resets.
 
 The `Production browser path` workflow builds the real Next application, launches a separate temporary API ledger for each viewport, and exercises navigation, a wallet batch, order placement/cancellation, exact uploaded image retrieval, reward receipts, socket cleanup, and reduced motion. Screenshots, HTML on failure, server logs, and JSON receipts are uploaded while the browser is still available. Ubuntu 24.04 is pinned for the browser install. Actual browser and PostgreSQL results are CI gates; a successful build alone is not their proof.
+
+## Browser acceptance follow-up
+
+The actual browser run reached the wallet, trading, image upload and rewards
+pages at desktop, 390-pixel and 320-pixel sizes. Its saved DOM revealed a
+remaining `0.01 MWANJESA` Trade Pool entitlement after a claim. Collecting the
+already-earned MGANGA increased the liquid balance used by that illustrative
+pool and crossed a cent-rounding boundary after the preceding wallet bridge.
+The pool now includes both liquid and accrued earned MGANGA in its balance
+basis. Collecting accrued rewards therefore preserves that basis. The claim
+journal and payout amounts remain the source of the receipt.
+
+Two additional real API regressions reproduce the combined claim and separate
+CeFi earn claim after the same 100-MGANGA bridge. They failed before the repair;
+the full API suite now passes 18 tests. The chart-owner regression also
+reproduced the browser's invalid `en-US@posix` locale at the actual Intl date
+formatting boundary. The existing chart now supplies a validated, canonical
+locale, keeping valid preferences and using `en-US` for unsupported tags. All
+eight frontend tests and the production build pass.
+
+The browser assertions are unchanged. A fresh run of the same four browser
+cases remains the acceptance gate for these corrections.

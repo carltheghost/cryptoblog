@@ -55,6 +55,31 @@ test('leaving the trading owner cancels reconnects and ignores its delayed chart
   assert.equal(painted, 0, 'A late REST reply cannot repaint a disposed chart');
 });
 
+test('the existing chart owner supplies an Intl-safe locale without discarding valid preferences', () => {
+  for (const [language, expected] of [['en-US@posix', 'en-US'], ['de-DE', 'de-DE'], ['pt-br', 'pt-BR'], ['', 'en-US']]) {
+    let supplied;
+    const component = loadComponent('../src/components/cefi/spot-trading.tsx', {
+      '@/lib/api': { api: { cefi: { chart: async () => ({ candles: [] }), ticker: async () => ({ pairs: [] }) } }, queryKeys: {} },
+      'lightweight-charts': { ColorType: { Solid: 'solid' }, CandlestickSeries: {}, createChart: (_owner, options) => {
+        supplied = options.localization?.locale;
+        // The real chart library passes this language to Date#toLocaleString.
+        // Execute that Intl boundary so the observed POSIX error is reproduced.
+        new Date('2026-12-05T12:00:00Z').toLocaleString(supplied ?? language, { month: 'short' });
+        return { addSeries: () => ({ setData() {} }), applyOptions() {}, remove() {} };
+      } },
+    }, {
+      navigator: { language },
+      WebSocket: class { close() {} },
+      ResizeObserver: class { observe() {} disconnect() {} },
+      setTimeout, clearTimeout,
+    }, { clientWidth: 300 });
+    component.exports.SpotTrading();
+    const dispose = component.mount();
+    assert.equal(supplied, expected);
+    dispose();
+  }
+});
+
 test('an order-book close starts one fallback, and late socket events cannot restart it after unmount', () => {
   const sockets = [];
   const timers = new Map();

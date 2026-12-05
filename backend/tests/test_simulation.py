@@ -208,6 +208,33 @@ class SimulationApiTests(unittest.TestCase):
         self.assertTrue(all(reply.status_code == 200 for reply in replies), [reply.text for reply in replies])
         self.assertAlmostEqual(sum(reply.json()["total_claimed"] for reply in replies), offered)
 
+    def test_reward_claim_after_bridge_does_not_create_rounding_dust(self):
+        self.assertEqual(self.post("/api/wallet/batch", {
+            "action": "bridge", "amount": 100, "target": "cefi_to_defi",
+        }).status_code, 200)
+        self.assertEqual(self.post("/api/wallet/batch/execute").status_code, 200)
+        offered = self.read("/api/rewards/")["total_claimable"]
+        first = self.post("/api/rewards/claim")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertAlmostEqual(first.json()["total_claimed"], offered)
+        after = self.read("/api/rewards/")
+        self.assertEqual(after["total_claimable"], 0, after)
+        self.assertEqual(self.post("/api/rewards/claim").json()["total_claimed"], 0)
+
+    def test_collecting_already_earned_mganga_preserves_trade_entitlement(self):
+        self.assertEqual(self.post("/api/wallet/batch", {
+            "action": "bridge", "amount": 100, "target": "cefi_to_defi",
+        }).status_code, 200)
+        self.assertEqual(self.post("/api/wallet/batch/execute").status_code, 200)
+        before = self.read("/api/rewards/")
+        earned = self.post("/api/cefi/earn/claim")
+        self.assertEqual(earned.status_code, 200, earned.text)
+        self.assertGreater(earned.json()["claimed"], 0)
+        after = self.read("/api/rewards/")
+        self.assertEqual(after["pools"][1], before["pools"][1])
+        self.assertAlmostEqual(after["total_claimable"],
+                               before["total_claimable"] - earned.json()["claimed"])
+
     def test_finite_inputs_cannot_overflow_a_committed_balance(self):
         first = self.post("/api/cefi/fiat/deposit", {"method": "card", "amount": 1e308})
         self.assertEqual(first.status_code, 200, first.text)

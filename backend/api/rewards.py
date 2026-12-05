@@ -19,7 +19,9 @@ async def claimed_pools(session, user_id):
 def compute_pools(cefi: CefiAccount, defi: DefiWallet, claimed=None) -> dict:
     claimed = claimed or {}
     activity = round(2450.0 + cefi.fraud_score * 2, 2)
-    trade = round(890.0 + cefi.mganga_balance * 0.001, 2)
+    # Earn rewards are already owned MGANGA. Claiming only moves them into the
+    # liquid balance; that internal move must not create a second entitlement.
+    trade = round(890.0 + (cefi.mganga_balance + cefi.earn_rewards) * 0.001, 2)
     legacy = round(defi.staking_rewards, 2)
     earn = round(cefi.earn_rewards, 2)
     activity_claim = round(max(0, round(activity * 0.1, 2) - claimed.get("ACTIVITY", 0)), 2)
