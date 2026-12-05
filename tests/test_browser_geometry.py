@@ -2,7 +2,7 @@
 import copy
 import unittest
 
-from browser_layout import layout
+from browser_layout import layout, scroll_layout
 
 
 class SnapshotPage:
@@ -56,6 +56,77 @@ class BrowserGeometryTests(unittest.TestCase):
                         "clientWidth": 320, "scrollWidth": 356, "scrollLeft": 0})
                 with self.assertRaises(AssertionError):
                     layout(SnapshotPage(snapshot))
+
+
+class ChangingScrollOwner:
+    def __init__(self, page):
+        self.page = page
+        self.top = 0
+        self.height = 1000
+        self.viewport = 400
+        self.keys = []
+
+    def focus(self):
+        pass
+
+    def metrics(self):
+        return {"top": self.top, "height": self.height, "viewport": self.viewport,
+                "max": max(0, self.height - self.viewport)}
+
+    def press(self, key, **_options):
+        self.keys.append(key)
+        if self.page.stuck:
+            return
+        if key == "End":
+            self.top = self.height - self.viewport
+            if self.keys.count("End") == 1:
+                # A delayed native content/layout update changes the endpoint
+                # after the key was handled. The first End is now stale.
+                self.height += 100
+        elif key == "Home":
+            self.top = 0
+
+    def evaluate(self, script):
+        if "element.scrollHeight" in script:
+            return self.metrics()
+        if script == "element => element.scrollTop":
+            return self.top
+        raise AssertionError(f"Unexpected owner evaluation: {script}")
+
+
+class ChangingScrollPage(SnapshotPage):
+    def __init__(self, stuck=False):
+        super().__init__(phone_snapshot())
+        self.stuck = stuck
+        self.owner = ChangingScrollOwner(self)
+
+    def get_by_role(self, role, **options):
+        if (role, options.get("name")) != ("main", "Page content"):
+            raise AssertionError("The existing main must own keyboard scrolling")
+        return self.owner
+
+    def wait_for_function(self, _script, arg=None, **_options):
+        current = self.owner.metrics()
+        key = self.owner.keys[-1]
+        reached = current["top"] >= current["max"] - 1 if key == "End" else current["top"] <= 1
+        changed = arg is not None and any(current[k] != arg["previous"][k] for k in ("height", "viewport"))
+        if not reached and not changed:
+            raise TimeoutError("native owner did not reach the requested scroll edge")
+
+
+class BrowserScrollLifecycleTests(unittest.TestCase):
+    def test_extent_change_requires_another_real_key_before_strict_endpoint_proof(self):
+        page = ChangingScrollPage()
+        receipt = scroll_layout(page)
+        self.assertEqual(page.owner.keys, ["End", "End", "Home"])
+        self.assertEqual(receipt["scrolledTo"], 700)
+        self.assertEqual(page.owner.top, 0)
+
+    def test_a_stuck_owner_still_fails_with_phase_and_vertical_evidence(self):
+        page = ChangingScrollPage(stuck=True)
+        with self.assertRaisesRegex(AssertionError, 'End.*"top": 0.*"max": 600'):
+            scroll_layout(page)
+        self.assertEqual(page.owner.keys, ["End"])
 
 
 if __name__ == "__main__":

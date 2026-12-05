@@ -96,3 +96,20 @@ tests, including fitting phone and desktop layouts. All eight frontend tests
 and the production build pass. These local tests do not establish browser
 layout: fresh real-browser results and screenshot inspection remain required
 before accepting this phone correction.
+
+The next real-browser run confirmed the repaired phone bounds. Desktop also
+passed the actual 4D response/state/paint check. Phone cases stopped earlier,
+during keyboard scrolling on the Relics route, so their still-selected 3D
+state was not evidence of a 4D failure. The saved owner geometry changed
+during that wait (the 320-pixel main grew from 344.5 to 367.5 pixels tall),
+while the old error omitted its vertical scroll position and active key.
+
+The scroll proof now observes content/viewport extent changes and permits at
+most four real key presses under the same 30-second edge deadline. It keeps
+the exact one-pixel endpoint requirement and every horizontal assertion; it
+never assigns a scroll position. Phase, position, extent and attempted keys
+are recorded. A delayed-layout fixture reproduces the old stalled wait, and
+a separate stuck-owner fixture remains a failure with useful diagnostics.
+All six geometry/lifecycle tests pass. Application, hydration, API and canvas
+code are unchanged by this follow-up. A fresh browser run is required to
+confirm the actual Relics path and its downstream 4D proof.
