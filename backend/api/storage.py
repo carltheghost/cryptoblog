@@ -1,15 +1,23 @@
 import hashlib
+import os
+from pathlib import Path
+import re
+import tempfile
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from core.database import get_db
+from core.config import settings
 from core.models import LivingRelic, TessLinkEdge
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
+MAX_MEDIA_BYTES = 5 * 1024 * 1024
+MEDIA_TYPES = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 
 
 class VaultStore(BaseModel):
@@ -18,16 +26,59 @@ class VaultStore(BaseModel):
 
 
 @router.post("/upload")
-async def upload_media(file: UploadFile = File(...)):
-    content = await file.read()
-    cid = hashlib.sha256(content).hexdigest()[:46]
+async def upload_media(request: Request, file: UploadFile = File(...)):
+    content = await file.read(MAX_MEDIA_BYTES + 1)
+    if not content:
+        raise HTTPException(400, "Choose a nonempty image")
+    if len(content) > MAX_MEDIA_BYTES:
+        raise HTTPException(413, "Images must be 5 MiB or smaller")
+    extension = (
+        "png" if content.startswith(b"\x89PNG\r\n\x1a\n") else
+        "jpg" if content.startswith(b"\xff\xd8\xff") else
+        "gif" if content.startswith((b"GIF87a", b"GIF89a")) else
+        "webp" if content[:4] == b"RIFF" and content[8:12] == b"WEBP" else None
+    )
+    if extension is None:
+        raise HTTPException(415, "Supported image formats: PNG, JPEG, GIF, WebP")
+    digest = hashlib.sha256(content).hexdigest()
+    file_id = f"{digest}.{extension}"
+    root = Path(settings.storage_dir).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    # Names come from content, never from an uploaded path. Replace atomically
+    # so repeated or simultaneous uploads cannot expose a partial image.
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as output:
+            temporary = Path(output.name)
+            output.write(content)
+        os.replace(temporary, root / file_id)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return {
-        "cid": f"ipfs://{cid}",
-        "filename": file.filename,
+        "url": str(request.url_for("get_local_media", file_id=file_id)),
+        "sha256": digest,
+        "filename": Path(file.filename or "image").name,
         "size": len(content),
-        "storage": "ipfs",
-        "status": "pinned",
+        "storage": "local",
+        "status": "stored",
+        "mode": "simulation",
     }
+
+
+@router.get("/files/{file_id}")
+async def get_local_media(file_id: str):
+    match = re.fullmatch(r"[0-9a-f]{64}\.(png|jpg|gif|webp)", file_id)
+    if not match:
+        raise HTTPException(404, "Image not found")
+    root = Path(settings.storage_dir).resolve()
+    path = (root / file_id).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise HTTPException(404, "Image not found")
+    return FileResponse(path, media_type=MEDIA_TYPES[match[1]], headers={
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.post("/vault/store")
@@ -37,8 +88,10 @@ async def store_in_vault(body: VaultStore):
     return {
         "field": field,
         "vault_hash": vault_hash,
-        "encrypted": True,
-        "status": "stored",
+        "encrypted": False,
+        "persistent": False,
+        "status": "hash_only",
+        "mode": "simulation",
     }
 
 

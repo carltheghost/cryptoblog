@@ -1,6 +1,8 @@
 # TessChain — Tesseract-Inspired Hybrid Blockchain Platform
 
-A full-stack hybrid crypto ecosystem combining **Centralized (CeFi / MGANGA)** and **Decentralized (DeFi / MWANJESA)** modes, connected by a **Tesseract Hybrid Core** with TessID, HYB bridge, DAG fast payments, and blockchain secure settlement.
+A local simulation combining **Centralized (CeFi / MGANGA)** and **Decentralized (DeFi / MWANJESA)** modes through the existing **Tesseract Hybrid Core**. Its balances, market data, rewards, wallet controls, and settlement displays are demonstration state. The separate [Kalshi paper harness](kalshibot/README.md) reads market data and simulates fills; live order entry remains disabled.
+
+The five existing PR branches are composed without replacing either application. See [integration details and verification](docs/PR_INTEGRATION.md) for exact reviewed heads, corrected behavior, and the browser acceptance path.
 
 ## Architecture
 

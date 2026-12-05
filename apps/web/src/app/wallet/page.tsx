@@ -19,6 +19,7 @@ export default function WalletPage() {
   const [mode, setMode] = useState<"simple" | "deep">("simple");
   const [batchAction, setBatchAction] = useState("bridge");
   const [batchAmount, setBatchAmount] = useState("100");
+  const batchToken = batchAction === "stake" ? "MWANJESA" : batchAction === "swap" ? "USDC" : "MGANGA";
   const qc = useQueryClient();
 
   const { data: config, isLoading } = useQuery({
@@ -57,27 +58,31 @@ export default function WalletPage() {
 
   const addBatch = async () => {
     const amount = parseFloat(batchAmount);
-    if (!amount || amount <= 0) return;
+    if (!Number.isFinite(amount) || amount <= 0) return;
     await toastAction(
-      () => api.wallet.addBatch({ action: batchAction, amount, token: "MGANGA", target: "hybrid" }),
-      { success: `Queued ${batchAction} for ${amount} MGANGA` }
+      () => api.wallet.addBatch({ action: batchAction, amount, token: batchToken, target: batchAction === "bridge" ? "cefi_to_defi" : "hybrid" }),
+      { success: `Queued ${batchAction} for ${amount} ${batchToken}` }
     );
     qc.invalidateQueries({ queryKey: queryKeys.walletConfig });
   };
 
   const executeBatch = async () => {
     await toastAction(() => api.wallet.executeBatch(), {
-      success: "Batch executed atomically across CeFi + DeFi",
+      success: "Simulation batch applied atomically across CeFi + DeFi",
     });
     qc.invalidateQueries({ queryKey: queryKeys.walletConfig });
     qc.invalidateQueries({ queryKey: queryKeys.hybridBalances });
+    qc.invalidateQueries({ queryKey: queryKeys.cefiAccount });
+    qc.invalidateQueries({ queryKey: ["defi", "wallet"] });
+    qc.invalidateQueries({ queryKey: queryKeys.cefiEarn });
+    qc.invalidateQueries({ queryKey: queryKeys.defiStaking });
   };
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold neon-text-cyan">Quark Wallet</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link href="/casino" className="btn-primary flex items-center gap-1 bg-[rgba(255,215,0,0.2)] text-[var(--accent-gold)]">
             <Dices className="h-4 w-4" /> Casino
           </Link>
@@ -91,7 +96,7 @@ export default function WalletPage() {
         <div className="space-y-4">
           <QuarkWalletPro />
           <OmniExecuteBar dapps={["wallet", "cefi", "defi", "casino"]} />
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <TesseractCore />
             <div className="space-y-4">
               <NonCustodialWallet />
@@ -103,7 +108,7 @@ export default function WalletPage() {
       ) : isLoading ? (
         <LoadingSpinner />
       ) : (
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <GlassPanel title="Multi-Signature Accounts">
             <p className="text-xs text-[var(--text-muted)]">
               {config?.multisig.enabled
@@ -160,21 +165,22 @@ export default function WalletPage() {
               <p className="text-[10px] text-[var(--text-muted)]">Sync privacy toggles in Settings</p>
             </div>
           </GlassPanel>
-          <GlassPanel title="Batch Transactions" className="col-span-2">
+          <GlassPanel title="Batch Transactions" className="md:col-span-2">
             <p className="text-xs text-[var(--text-muted)]">Queue multiple transactions for atomic execution across CeFi and DeFi.</p>
-            <div className="mt-2 flex gap-2">
-              <select value={batchAction} onChange={(e) => setBatchAction(e.target.value)} className="input-field flex-1">
+            <div className="mt-2 flex flex-wrap gap-2">
+              <select aria-label="Batch action" value={batchAction} onChange={(e) => setBatchAction(e.target.value)} className="input-field min-w-32 flex-1">
                 <option value="bridge">HYB Bridge</option>
                 <option value="swap">DEX Swap</option>
                 <option value="stake">Stake</option>
                 <option value="transfer">Transfer</option>
               </select>
-              <input value={batchAmount} onChange={(e) => setBatchAmount(e.target.value)} className="input-field w-28" type="number" min="1" />
+              <input aria-label={`Batch amount (${batchToken})`} value={batchAmount} onChange={(e) => setBatchAmount(e.target.value)} className="input-field w-28" type="number" min="1" />
               <button onClick={addBatch} className="btn-primary btn-cefi">Queue</button>
               <button onClick={executeBatch} className="btn-primary btn-defi" disabled={!config?.batch_queue?.length}>
                 Execute ({config?.batch_queue?.length || 0})
               </button>
             </div>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">Source: {batchToken}{batchAction === "bridge" ? " · CeFi → DeFi" : ""}</p>
             {config?.batch_queue?.length ? (
               <div className="mt-3 space-y-1 text-[10px]">
                 {config.batch_queue.map((tx) => (

@@ -45,6 +45,7 @@ export function TesseractField() {
 
     let frame = 0;
     let raf = 0;
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     const resize = () => {
       canvas.width = window.innerWidth;
@@ -54,13 +55,14 @@ export function TesseractField() {
     window.addEventListener("resize", resize);
 
     const draw = () => {
-      frame += overdrive ? 0.04 : 0.015;
+      if (document.hidden) return;
+      if (!motion.matches) frame += overdrive ? 0.04 : 0.015;
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
       if (dimension < 4 && !overdrive) {
-        raf = requestAnimationFrame(draw);
+        if (!motion.matches) raf = requestAnimationFrame(draw);
         return;
       }
 
@@ -107,13 +109,18 @@ export function TesseractField() {
         }
       }
 
-      raf = requestAnimationFrame(draw);
+      if (!motion.matches) raf = requestAnimationFrame(draw);
     };
 
+    const resume = () => { cancelAnimationFrame(raf); draw(); };
+    motion.addEventListener("change", resume);
+    document.addEventListener("visibilitychange", resume);
     draw();
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      motion.removeEventListener("change", resume);
+      document.removeEventListener("visibilitychange", resume);
     };
   }, [dimension, overdrive]);
 

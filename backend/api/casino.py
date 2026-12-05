@@ -1,8 +1,12 @@
 import random
+import math
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from typing import Literal
+
+from api.schemas import CasinoDepositRequest, PositiveAmount
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,10 +23,27 @@ WHEEL_MULTIPLIERS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 5, 0, 0.5, 1, 10]
 
 class BetRequest(BaseModel):
     game: str
-    amount: float = Field(gt=0)
-    currency: str = "MGANGA"
+    amount: PositiveAmount
+    currency: Literal["MGANGA", "MWANJESA"] = "MGANGA"
     choice: str = ""
     client_seed: str = "tesschain-demo"
+
+    @model_validator(mode="after")
+    def valid_choice(self):
+        try:
+            if self.game == "hyper-dice" and not 2 <= int(self.choice or "7") <= 12:
+                raise ValueError("Dice target must be 2 through 12")
+            if self.game == "crash-orbit":
+                target = float(self.choice or "2")
+                if not math.isfinite(target) or not 1 <= target <= 100:
+                    raise ValueError("Cashout must be finite and between 1 and 100")
+            if self.game == "quantum-roulette":
+                choice = self.choice or "red"
+                if choice not in ("red", "black", "green") and not (choice.isascii() and choice.isdigit() and 0 <= int(choice) <= 36):
+                    raise ValueError("Choose a roulette color or number 0 through 36")
+        except (ValueError, OverflowError) as error:
+            raise ValueError(f"Invalid {self.game} choice: {error}") from error
+        return self
 
 
 class VerifyRequest(BaseModel):
@@ -168,9 +189,8 @@ async def casino_wallet(session: AsyncSession = Depends(get_db)):
 
 
 @router.post("/deposit")
-async def deposit_chips(body: dict, session: AsyncSession = Depends(get_db)):
-    amount = float(body.get("amount", 0))
-    currency = body.get("currency", "MGANGA").upper()
+async def deposit_chips(body: CasinoDepositRequest, session: AsyncSession = Depends(get_db)):
+    amount, currency = body.amount, body.currency
     if amount <= 0:
         raise HTTPException(400, "Invalid amount")
     user = await get_demo_user(session)

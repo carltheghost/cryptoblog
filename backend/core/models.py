@@ -67,6 +67,16 @@ class Order(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class OrderReservation(Base):
+    """An explicit paper reservation; creation adds a table without rewriting old balances."""
+    __tablename__ = "order_reservations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), unique=True)
+    asset: Mapped[str] = mapped_column(String(16))
+    amount: Mapped[float] = mapped_column(Float)
+
+
 class FiatDeposit(Base):
     __tablename__ = "fiat_deposits"
 

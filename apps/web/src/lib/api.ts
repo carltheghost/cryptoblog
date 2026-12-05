@@ -25,9 +25,25 @@ async function fetchApi<T = Record<string, unknown>>(path: string, options?: Req
     ...options,
     headers: { "Content-Type": "application/json", ...options?.headers },
   });
-  const data = await res.json().catch(() => ({}));
+  return readApiResponse<T>(res);
+}
+
+async function readApiResponse<T>(res: Response): Promise<T> {
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    throw new ApiError(res.ok ? 502 : res.status, "Simulation API returned invalid JSON");
+  }
+  if (data === null || typeof data !== "object") {
+    throw new ApiError(502, "Simulation API returned an invalid payload");
+  }
   if (!res.ok) {
-    throw new ApiError(res.status, (data as { detail?: string }).detail || `API error: ${res.status}`);
+    const detail = (data as { detail?: unknown }).detail;
+    const message = Array.isArray(detail)
+      ? detail.map((item) => `${Array.isArray(item?.loc) ? item.loc.join(".") + ": " : ""}${item?.msg || "Invalid value"}`).join("; ")
+      : typeof detail === "string" ? detail : `API error: ${res.status}`;
+    throw new ApiError(res.status, message);
   }
   if ((data as { error?: string }).error) {
     throw new ApiError(400, (data as { error: string }).error);
@@ -39,9 +55,9 @@ export const api = {
   health: () => fetchApi<{ status: string; platform: string }>("/api/health"),
   cefi: {
     account: () => fetchApi<{ tess_id: string; display_name: string; mganga_balance: number; usd_balance: number; kyc_status: string }>("/api/cefi/account"),
-    orderbook: (pair: string) => fetchApi<{ pair: string; bids: { price: number; amount: number }[]; asks: { price: number; amount: number }[]; last_price: number }>(`/api/cefi/orderbook/${pair}`),
+    orderbook: (pair: string) => fetchApi<{ pair: string; bids: { price: number; amount: number }[]; asks: { price: number; amount: number }[]; last_price: number }>(`/api/cefi/orderbook/${encodeURIComponent(pair)}`),
     ticker: () => fetchApi<{ pairs: { symbol: string; price: number; change: number }[] }>("/api/cefi/ticker"),
-    chart: (pair: string) => fetchApi<{ candles: { open: number; high: number; low: number; close: number; time?: number }[] }>(`/api/cefi/chart/${pair}`),
+    chart: (pair: string) => fetchApi<{ candles: { open: number; high: number; low: number; close: number; time?: number }[] }>(`/api/cefi/chart/${encodeURIComponent(pair)}`),
     orders: () => fetchApi<CefiOrder[]>("/api/cefi/orders"),
     placeOrder: (data: object) => fetchApi("/api/cefi/orders", { method: "POST", body: JSON.stringify(data) }),
     cancelOrder: (id: number) => fetchApi(`/api/cefi/orders/${id}/cancel`, { method: "POST" }),
@@ -119,8 +135,11 @@ export const api = {
       const form = new FormData();
       form.append("file", file);
       const res = await fetch(`${API_URL}/api/storage/upload`, { method: "POST", body: form });
-      if (!res.ok) throw new ApiError(res.status, "Upload failed");
-      return res.json();
+      const receipt = await readApiResponse<{ url: string; storage: string; size: number }>(res);
+      if (typeof receipt.url !== "string" || !receipt.url || receipt.storage !== "local") {
+        throw new ApiError(502, "Upload did not return a retrievable local image");
+      }
+      return receipt;
     },
     vaultStore: (field: string, value: string) =>
       fetchApi("/api/storage/vault/store", { method: "POST", body: JSON.stringify({ field, value }) }),
@@ -129,7 +148,7 @@ export const api = {
   },
   rewards: {
     get: () => fetchApi<{ pools: RewardPool[]; total_claimable: number; cefi_earn_apy: number; defi_staking_apy: number }>("/api/rewards/"),
-    claim: () => fetchApi("/api/rewards/claim", { method: "POST" }),
+    claim: () => fetchApi<{ claimed_mwanjesa: number; claimed_mganga: number; total_claimed: number; mode: string }>("/api/rewards/claim", { method: "POST" }),
   },
   support: {
     createTicket: (data: object) => fetchApi<{ id: number; response?: string }>("/api/support/tickets", { method: "POST", body: JSON.stringify(data) }),

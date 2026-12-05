@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.cefi_helpers import PAIR_PRICES, apply_buy, apply_sell, order_notional, pair_price
+from api.cefi_helpers import PAIR_PRICES, cancel_paper_order, create_paper_order, order_notional, pair_price, simulated_orderbook
 from api.schemas import EarnStakeRequest, FiatDepositCreate, OrderCreate
 from core.database import get_db
 from core.models import CefiAccount, CustodyAllocation, FiatDeposit, Order, User
@@ -54,20 +54,15 @@ async def get_account(session: AsyncSession = Depends(get_db)):
     }
 
 
-@router.get("/orderbook/{pair}")
+@router.get("/orderbook/{pair:path}")
 async def get_orderbook(pair: str, session: AsyncSession = Depends(get_db)):
-    base = pair_price(pair)
-    jitter = random.uniform(-2, 2)
+    pair = pair.upper()
+    if pair not in PAIR_PRICES:
+        raise HTTPException(404, "Unsupported simulation pair")
     open_orders = (await session.execute(
         select(Order).where(Order.pair == pair, Order.status == "open").order_by(Order.price.desc()).limit(20)
     )).scalars().all()
-    bid_orders = [{"price": o.price, "amount": o.amount - o.filled} for o in open_orders if o.side == "buy"]
-    ask_orders = [{"price": o.price, "amount": o.amount - o.filled} for o in open_orders if o.side == "sell"]
-    seed_bids = [{**b, "price": round(b["price"] + jitter, 2)} for b in ORDER_BOOK["bids"]]
-    seed_asks = [{**a, "price": round(a["price"] + jitter, 2)} for a in ORDER_BOOK["asks"]]
-    bids = (bid_orders + seed_bids)[:8]
-    asks = (ask_orders + seed_asks)[:8]
-    return {"pair": pair, "bids": bids, "asks": asks, "last_price": round(base + jitter, 4)}
+    return simulated_orderbook(pair, open_orders)
 
 
 @router.get("/ticker")
@@ -83,68 +78,38 @@ async def get_ticker(session: AsyncSession = Depends(get_db)):
     return {"pairs": pairs}
 
 
-@router.get("/chart/{pair}")
+@router.get("/chart/{pair:path}")
 async def get_chart(pair: str, interval: str = "1h"):
-    base = 68000 if "BTC" in pair else 3400
+    pair = pair.upper()
+    if pair not in PAIR_PRICES:
+        raise HTTPException(404, "Unsupported simulation pair")
+    base = PAIR_PRICES[pair]
     candles = []
     for i in range(48):
-        o = base + random.uniform(-200, 200)
-        c = o + random.uniform(-150, 150)
-        h = max(o, c) + random.uniform(0, 80)
-        l = min(o, c) - random.uniform(0, 80)
+        o = base + random.uniform(-base * 0.003, base * 0.003)
+        c = o + random.uniform(-base * 0.002, base * 0.002)
+        h = max(o, c) + random.uniform(0, base * 0.001)
+        l = min(o, c) - random.uniform(0, base * 0.001)
         candles.append({"time": i, "open": o, "high": h, "low": l, "close": c})
-    return {"pair": pair, "interval": interval, "candles": candles}
+    return {"pair": pair, "interval": interval, "candles": candles, "mode": "simulation"}
 
 
 @router.post("/orders")
 async def place_order(body: OrderCreate, session: AsyncSession = Depends(get_db)):
     user = await get_demo_user(session)
-    account = (await session.execute(select(CefiAccount).where(CefiAccount.user_id == user.id))).scalar_one()
-    if body.amount <= 0:
-        raise HTTPException(400, "Invalid amount")
-    exec_price = body.price if body.order_type == "limit" else pair_price(body.pair)
-    if exec_price <= 0:
-        raise HTTPException(400, "Invalid price")
-
     try:
-        if body.side == "buy":
-            cost = order_notional(body.amount, exec_price)
-            if body.order_type == "market":
-                apply_buy(account, body.amount, exec_price, True)
-                status, filled = "filled", body.amount
-            else:
-                if account.mganga_balance < cost:
-                    raise HTTPException(400, "Insufficient MGANGA for limit buy")
-                account.mganga_balance -= cost
-                status, filled = "open", 0.0
-        else:
-            if body.order_type == "market":
-                apply_sell(account, body.amount, exec_price)
-                status, filled = "filled", body.amount
-            else:
-                status, filled = "open", 0.0
+        order = await create_paper_order(session, user.id, body)
     except ValueError as e:
         raise HTTPException(400, str(e))
-
-    order = Order(
-        user_id=user.id,
-        pair=body.pair,
-        side=body.side,
-        order_type=body.order_type,
-        price=exec_price,
-        amount=body.amount,
-        status=status,
-        filled=filled,
-    )
-    session.add(order)
     await session.commit()
     await session.refresh(order)
     return {
         "id": order.id,
         "status": order.status,
         "filled": order.filled,
-        "notional": order_notional(order.amount, exec_price),
-        "message": f"{body.side.upper()} {body.order_type} order {'filled' if status == 'filled' else 'placed'}",
+        "notional": order_notional(order.amount, order.price),
+        "mode": "simulation",
+        "message": f"{body.side.upper()} paper {body.order_type} order {order.status}",
     }
 
 
@@ -159,12 +124,12 @@ async def cancel_order(order_id: int, session: AsyncSession = Depends(get_db)):
         raise HTTPException(404, "Order not found")
     if order.status != "open":
         raise HTTPException(400, "Only open orders can be cancelled")
-    if order.side == "buy":
-        refund = order_notional(order.amount - order.filled, order.price)
-        account.mganga_balance += refund
-    order.status = "cancelled"
+    try:
+        refund = await cancel_paper_order(session, user.id, order)
+    except ValueError as error:
+        raise HTTPException(409, str(error)) from error
     await session.commit()
-    return {"id": order.id, "status": "cancelled", "refunded": order.side == "buy"}
+    return {"id": order.id, "status": "cancelled", "refunded": refund, "mode": "simulation"}
 
 
 @router.get("/orders")
@@ -326,9 +291,6 @@ async def cefi_claim_earn(session: AsyncSession = Depends(get_db)):
     user = await get_demo_user(session)
     account = (await session.execute(select(CefiAccount).where(CefiAccount.user_id == user.id))).scalar_one()
     claimed = account.earn_rewards
-    if claimed <= 0:
-        account.earn_rewards = round(account.staked_mganga * 0.002, 2)
-        claimed = account.earn_rewards
     account.mganga_balance += claimed
     account.earn_rewards = 0.0
     await session.commit()

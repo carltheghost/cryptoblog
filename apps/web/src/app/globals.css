@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 :root {
   --bg-primary: #05070a;
   --bg-panel: rgba(10, 14, 24, 0.75);

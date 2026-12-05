@@ -2,7 +2,7 @@ const hre = require("hardhat");
 const fs = require("fs");
 const path = require("path");
 
-async function main() {
+async function main({ writeManifest = true } = {}) {
   const [deployer] = await hre.ethers.getSigners();
   console.log("Deploying TessChain contracts with:", deployer.address);
 
@@ -29,6 +29,10 @@ async function main() {
   await staking.waitForDeployment();
   const stakingAddr = await staking.getAddress();
   console.log("TessStaking:", stakingAddr);
+  await (await mwanjesa.setStakingContract(stakingAddr)).wait();
+  if ((await mwanjesa.stakingContract()) !== stakingAddr) {
+    throw new Error("Staking mint authority was not linked");
+  }
 
   const TessGovernance = await hre.ethers.getContractFactory("TessGovernance");
   const governance = await TessGovernance.deploy(hybAddr);
@@ -62,14 +66,21 @@ async function main() {
     deployedAt: new Date().toISOString(),
   };
 
-  const outDir = path.join(__dirname, "..", "deployments");
-  fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, `${hre.network.name}.json`);
-  fs.writeFileSync(outFile, JSON.stringify(addresses, null, 2));
-  console.log("Addresses written to", outFile);
+  if (writeManifest) {
+    const outDir = path.join(__dirname, "..", "deployments");
+    fs.mkdirSync(outDir, { recursive: true });
+    const outFile = path.join(outDir, `${hre.network.name}.json`);
+    fs.writeFileSync(outFile, JSON.stringify(addresses, null, 2));
+    console.log("Addresses written to", outFile);
+  }
+  return addresses;
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+module.exports = { main };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });
+}

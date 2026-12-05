@@ -10,7 +10,8 @@
   },
   "devDependencies": {
     "@nomicfoundation/hardhat-toolbox": "^5.0.0",
-    "hardhat": "^2.22.17"
+    "hardhat": "^2.22.17",
+    "solc": "0.8.24"
   },
   "dependencies": {
     "@openzeppelin/contracts": "^5.1.0"

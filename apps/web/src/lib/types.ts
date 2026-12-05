@@ -62,9 +62,9 @@ export interface SupportTicket {
 }
 
 export interface RewardPool {
+  claimable: number;
   name: string;
   amount: number;
-  claimable?: number;
   token: string;
   description: string;
 }

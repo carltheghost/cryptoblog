@@ -23,21 +23,21 @@ export default function RelicsPage() {
     setUploading(true);
     try {
       const res = await api.storage.upload(file);
-      const cid = (res as { cid: string }).cid;
-      setForm((f) => ({ ...f, image_url: cid }));
-      toast.success(`Pinned ${cid}`);
-    } catch {
-      toast.error("Upload failed");
+      setForm((f) => ({ ...f, image_url: res.url }));
+      toast.success("Image stored in this local simulation");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Upload failed");
     }
     setUploading(false);
   };
 
   const mint = async () => {
     if (!form.name) return;
-    await toastAction(() => api.defi.mintRelic(form), {
+    const submitted = await toastAction(() => api.defi.mintRelic(form), {
       loading: "Submitting relic for validation...",
       success: "Relic submitted! Validators will review shortly.",
     });
+    if (!submitted) return;
     setShowMint(false);
     setForm({ name: "", description: "", relic_type: "character", image_url: "" });
     qc.invalidateQueries({ queryKey: queryKeys.defiRelics });
@@ -49,7 +49,7 @@ export default function RelicsPage() {
   };
 
   const shadowProof = async (tokenId: string) => {
-    await toastAction(() => api.storage.shadowProof(tokenId), { success: "Shadow proof recorded on-chain" });
+    await toastAction(() => api.storage.shadowProof(tokenId), { success: "Shadow proof recorded in the local simulation" });
     qc.invalidateQueries({ queryKey: queryKeys.defiRelics });
   };
 
@@ -57,7 +57,7 @@ export default function RelicsPage() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-4 animate-fade-in">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-bold neon-text-violet">Living Relics Studio</h1>
         <div className="flex gap-2">
           <UnthinkablePanel dapp="relics" action="soul-bind" compact />
@@ -81,9 +81,9 @@ export default function RelicsPage() {
             <select value={form.relic_type} onChange={(e) => setForm({ ...form, relic_type: e.target.value })} className="input-field">
               {["character", "weapon", "creature", "land", "receipt"].map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
-            <input type="file" ref={fileRef} className="hidden" accept="image/*" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
-            <button onClick={() => fileRef.current?.click()} className="btn-primary w-full bg-[rgba(138,43,226,0.15)] text-[var(--accent-violet)]">
-              {uploading ? "Uploading to TessStorage..." : "Upload Media to IPFS"}
+            <input type="file" ref={fileRef} className="hidden" accept="image/png,image/jpeg,image/gif,image/webp" onChange={(e) => e.target.files?.[0] && upload(e.target.files[0])} />
+            <button disabled={uploading} onClick={() => fileRef.current?.click()} className="btn-primary w-full bg-[rgba(138,43,226,0.15)] text-[var(--accent-violet)]">
+              {uploading ? "Uploading image..." : "Upload Image (local, up to 5 MiB)"}
             </button>
             {form.image_url && (
               <div className="rounded-lg border border-[var(--border-glow)] p-2 text-[10px]">
@@ -97,12 +97,12 @@ export default function RelicsPage() {
       )}
 
       {isLoading ? <LoadingSpinner /> : (
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {list.map((r) => (
             <GlassPanel key={r.token_id} variant="violet">
               <div className="flex gap-3">
                 <img src={r.image_url?.startsWith("ipfs://") ? ipfsToUrl(r.image_url) : r.image_url} alt={r.name} className="h-20 w-20 rounded-lg object-cover" />
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <h3 className="font-semibold">{r.name}</h3>
                   <p className="text-[10px] text-[var(--text-muted)]">{r.token_id} · {r.type}</p>
                   <p className="mt-1 text-xs text-[var(--text-muted)] line-clamp-2">{r.description}</p>

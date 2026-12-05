@@ -2,6 +2,7 @@ import random
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,15 +41,14 @@ async def get_prefs(session: AsyncSession, user_id: int) -> UserPreference:
 
 
 async def execute_batch_action(session: AsyncSession, user: User, item: dict) -> dict:
-    action = item.get("action", "")
-    amount = float(item.get("amount", 0))
-    token = (item.get("token") or "MGANGA").upper()
+    validated = BatchTransaction.model_validate(item)
+    action, amount, token = validated.action, validated.amount, validated.token
     tx_hash = f"0x{random.randbytes(16).hex()}"
 
     if action == "bridge":
         cefi = (await session.execute(select(CefiAccount).where(CefiAccount.user_id == user.id))).scalar_one()
         defi = (await session.execute(select(DefiWallet).where(DefiWallet.user_id == user.id))).scalar_one()
-        direction = item.get("target") or "cefi_to_defi"
+        direction = validated.target
         rate = 0.98
         if direction == "cefi_to_defi":
             if amount > cefi.mganga_balance:
@@ -100,7 +100,7 @@ async def execute_batch_action(session: AsyncSession, user: User, item: dict) ->
         cefi.mganga_balance -= amount
         return {"action": action, "status": "executed", "tx_hash": tx_hash, "detail": f"Transferred {amount} {token}"}
 
-    return {"action": action, "status": "skipped", "tx_hash": tx_hash, "detail": f"Unknown action {action}"}
+    raise ValueError(f"Unknown action {action}")
 
 
 @router.get("/config")
@@ -206,17 +206,21 @@ async def execute_batch(session: AsyncSession = Depends(get_db)):
     if not queue:
         raise HTTPException(400, "Batch queue is empty")
     executed = []
-    for item in queue:
-        try:
+    try:
+        # Validate old stored entries as well as newly queued requests. The
+        # queue and all ledger changes share one transaction.
+        for item in queue:
+            BatchTransaction.model_validate(item)
+        for stored in queue:
+            item = dict(stored)
             result = await execute_batch_action(session, user, item)
             item["status"] = result["status"]
             item["tx_hash"] = result.get("tx_hash")
             item["detail"] = result.get("detail")
             executed.append(item)
-        except ValueError as e:
-            item["status"] = "failed"
-            item["error"] = str(e)
-            executed.append(item)
+    except (ValueError, ValidationError) as error:
+        await session.rollback()
+        raise HTTPException(400, f"Batch rolled back; queue retained: {error}") from error
     prefs.batch_queue = []
     await session.commit()
     success = sum(1 for e in executed if e.get("status") == "executed")
@@ -224,5 +228,6 @@ async def execute_batch(session: AsyncSession = Depends(get_db)):
         "executed": success,
         "failed": len(executed) - success,
         "transactions": executed,
-        "message": f"Batch: {success}/{len(executed)} transactions confirmed on-chain",
+        "mode": "simulation",
+        "message": f"Simulation batch: {success}/{len(executed)} local ledger actions applied",
     }

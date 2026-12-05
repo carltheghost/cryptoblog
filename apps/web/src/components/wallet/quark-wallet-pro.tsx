@@ -48,7 +48,7 @@ export function QuarkWalletPro() {
 
         <p className="mt-1 font-mono text-[10px] text-[var(--accent-cyan)]">{hybrid?.tess_id ?? tessId}</p>
 
-        <div className="mt-4 grid grid-cols-3 gap-3">
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div className="rounded-lg bg-[rgba(0,242,255,0.08)] p-3 text-center">
             <p className="text-[10px] text-[var(--text-muted)]">Total Portfolio</p>
             <p className="font-mono text-lg font-bold text-[var(--accent-cyan)]">{formatUsd(totalBalance)}</p>

@@ -29,6 +29,7 @@ export function PriceTicker() {
   }, []);
 
   useEffect(() => {
+    let disposed = false;
     fetchRest();
     const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
     let ws: WebSocket | null = null;
@@ -36,6 +37,7 @@ export function PriceTicker() {
     let restTimer: ReturnType<typeof setInterval>;
 
     const connect = () => {
+      if (disposed) return;
       try {
         ws = new WebSocket(`${wsUrl}/ws/ticker`);
         ws.onmessage = (e) => {
@@ -43,11 +45,11 @@ export function PriceTicker() {
           if (data.pairs) setPairs(data.pairs);
         };
         ws.onclose = () => {
-          reconnectTimer = setTimeout(connect, 5000);
+          if (!disposed) reconnectTimer = setTimeout(connect, 5000);
         };
         ws.onerror = () => ws?.close();
       } catch {
-        restTimer = setInterval(fetchRest, 5000);
+        // The single REST interval below already owns the fallback.
       }
     };
 
@@ -55,9 +57,10 @@ export function PriceTicker() {
     restTimer = setInterval(fetchRest, 15000);
 
     return () => {
-      ws?.close();
+      disposed = true;
       clearTimeout(reconnectTimer);
       clearInterval(restTimer);
+      if (ws) { ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
     };
   }, [fetchRest]);
 

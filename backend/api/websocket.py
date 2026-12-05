@@ -4,7 +4,7 @@ import random
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import func, select
 
-from api.cefi_helpers import PAIR_PRICES, pair_price
+from api.cefi_helpers import PAIR_PRICES, simulated_orderbook
 from core.database import async_session
 from core.models import Order
 
@@ -45,18 +45,11 @@ async def build_ticker():
 
 async def build_orderbook(pair: str):
     async with async_session() as session:
-        base = pair_price(pair)
-        jitter = random.uniform(-2, 2)
+        pair = pair.upper()
         open_orders = (await session.execute(
             select(Order).where(Order.pair == pair, Order.status == "open").order_by(Order.price.desc()).limit(10)
         )).scalars().all()
-        bids = [{"price": o.price, "amount": round(o.amount - o.filled, 6)} for o in open_orders if o.side == "buy"]
-        asks = [{"price": o.price, "amount": round(o.amount - o.filled, 6)} for o in open_orders if o.side == "sell"]
-        if not bids:
-            bids = [{"price": round(base + jitter - i, 2), "amount": round(random.uniform(0.1, 2.5), 4)} for i in range(5)]
-        if not asks:
-            asks = [{"price": round(base + jitter + i, 2), "amount": round(random.uniform(0.1, 2.5), 4)} for i in range(5)]
-        return {"type": "orderbook", "pair": pair, "bids": bids[:8], "asks": asks[:8]}
+        return {"type": "orderbook", **simulated_orderbook(pair, open_orders)}
 
 
 @router.websocket("/ws/ticker")
@@ -67,15 +60,22 @@ async def ticker_ws(ws: WebSocket):
             await ws.send_json(await build_ticker())
             await asyncio.sleep(2)
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(ws)
 
 
-@router.websocket("/ws/orderbook/{pair}")
+@router.websocket("/ws/orderbook/{pair:path}")
 async def orderbook_ws(ws: WebSocket, pair: str):
+    if pair.upper() not in PAIR_PRICES:
+        await ws.close(code=1008, reason="Unsupported simulation pair")
+        return
     await manager.connect(ws)
     try:
         while True:
             await ws.send_json(await build_orderbook(pair))
             await asyncio.sleep(1)
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect(ws)

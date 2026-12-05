@@ -4,11 +4,13 @@ import secrets
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.rfsam import derive_result
+from api.cefi_helpers import cancel_paper_order, create_paper_order
+from api.schemas import NonnegativeAmount, OrderCreate, PositiveAmount
 from core.database import get_db
 from core.models import (
     CasinoBet,
@@ -43,7 +45,7 @@ DAPP_ACTIONS = {
 class ParadoxRequest(BaseModel):
     source_dapp: str
     action: str
-    amount: float = 0
+    amount: NonnegativeAmount = 0
     branches: int = Field(default=3, ge=2, le=7)
 
 
@@ -56,8 +58,22 @@ class QuantumCollapse(BaseModel):
     observe: str = Field(..., pattern="^(cefi|defi|casino|hybrid)$")
 
 
+class OmniAction(BaseModel):
+    dapp: str
+    action: str = ""
+    params: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def valid_action(self):
+        if self.dapp not in DAPP_ACTIONS:
+            raise ValueError("Unknown simulation DApp")
+        if "amount" in self.params:
+            TypeAdapter(PositiveAmount).validate_python(self.params["amount"])
+        return self
+
+
 class OmniExecute(BaseModel):
-    actions: list[dict]
+    actions: list[OmniAction] = Field(min_length=1, max_length=9)
     dimension: int = 5
 
 
@@ -193,8 +209,8 @@ async def execute_dapp_action(
     if dapp == "trade":
         cefi = (await session.execute(select(CefiAccount).where(CefiAccount.user_id == user.id))).scalar_one()
         micro = min(0.001, cefi.mganga_balance * 0.0001)
-        order = Order(user_id=user.id, pair="TRD/USDT", side="buy", order_type="limit", price=0.2457, amount=micro, status="open")
-        session.add(order)
+        await create_paper_order(session, user.id, OrderCreate(
+            pair="TRD/USDT", side="buy", order_type="limit", price=0.2457, amount=micro))
         return {"dapp": dapp, "action": action or "ghost-order", "status": "executed", "tx": tx, "detail": f"Ghost order placed {micro:.6f} TRD", "amount": micro}
 
     if dapp == "rewards":
@@ -475,7 +491,10 @@ async def chrono_rewind(body: ChronoRewindRequest | None = None, session: AsyncS
                 raise HTTPException(404, "Order not found")
             if order.status != "open":
                 raise HTTPException(400, "Order not rewindable")
-            order.status = "cancelled"
+            try:
+                await cancel_paper_order(session, user.id, order)
+            except ValueError as error:
+                raise HTTPException(409, str(error)) from error
             state.chrono_depth += 1
             await session.commit()
             return {
@@ -618,21 +637,20 @@ async def omni_execute(body: OmniExecute, session: AsyncSession = Depends(get_db
     user = await get_demo_user(session)
     state = await get_omniverse(session, user.id)
     results = []
-    rollback_log = []
-
-    for action in body.actions[:9]:
-        dapp = action.get("dapp", "unknown")
-        act = action.get("action") or DAPP_ACTIONS.get(dapp, "pulse")
-        params = action.get("params", {})
-        params["amount"] = params.get("amount", 10 + state.dimension)
-        try:
+    try:
+        for action in body.actions:
+            dapp = action.dapp
+            act = action.action or DAPP_ACTIONS[dapp]
+            params = dict(action.params)
+            params.setdefault("amount", 10 + state.dimension)
             result = await execute_dapp_action(session, user, state, dapp, act, params)
+            if result["status"] != "executed":
+                raise ValueError(result.get("detail", "Simulation action unavailable"))
             result["dimension"] = body.dimension
             results.append(result)
-            if result["status"] == "executed":
-                rollback_log.append({"dapp": dapp, "action": act})
-        except Exception as e:
-            results.append({"dapp": dapp, "action": act, "status": "failed", "detail": str(e), "dimension": body.dimension})
+    except ValueError as error:
+        await session.rollback()
+        raise HTTPException(400, f"Omni simulation rolled back: {error}") from error
 
     executed = sum(1 for r in results if r.get("status") == "executed")
     state.paradox_count += 1 if executed > 3 else 0
@@ -647,7 +665,8 @@ async def omni_execute(body: OmniExecute, session: AsyncSession = Depends(get_db
         "results": results,
         "dimension": body.dimension,
         "omega_fragment": digest,
-        "message": f"Omni-executor fired {executed}/{len(results)} real cross-DApp actions in dimension-{body.dimension}",
+        "mode": "simulation",
+        "message": f"Omni-executor applied {executed}/{len(results)} local simulation actions in dimension-{body.dimension}",
     }
 
 

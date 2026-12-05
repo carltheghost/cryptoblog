@@ -17,9 +17,11 @@ export function SpotTrading() {
   const [amount, setAmount] = useState("0.01");
   const [orderType, setOrderType] = useState("limit");
   const [submitting, setSubmitting] = useState(false);
+  const [chartError, setChartError] = useState(false);
 
   useEffect(() => {
     if (!chartRef.current) return;
+    let disposed = false;
     const chart = createChart(chartRef.current, {
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#7a8ba3" },
       grid: { vertLines: { color: "rgba(0,242,255,0.05)" }, horzLines: { color: "rgba(0,242,255,0.05)" } },
@@ -32,18 +34,21 @@ export function SpotTrading() {
     });
 
     api.cefi.chart("BTC/USDT").then((data) => {
+      if (disposed) return;
       series.setData(data.candles.map((c, i) => ({ ...c, time: i as never })));
       if (data.candles.length) setPrice(data.candles[data.candles.length - 1].close);
-    });
+    }).catch(() => { if (!disposed) setChartError(true); });
     api.cefi.ticker().then((d) => {
+      if (disposed) return;
       const btc = d.pairs.find((p) => p.symbol === "BTC/USDT");
       if (btc) { setPrice(btc.price); setChange(btc.change); }
-    });
+    }).catch(() => { /* The visible simulation chart can still load independently. */ });
 
     const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
     let ws: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout>;
     const connectWs = () => {
+      if (disposed) return;
       try {
         ws = new WebSocket(`${wsUrl}/ws/ticker`);
         ws.onmessage = (e) => {
@@ -51,7 +56,7 @@ export function SpotTrading() {
           const btc = data.pairs?.find((p: { symbol: string }) => p.symbol === "BTC/USDT");
           if (btc) { setPrice(btc.price); setChange(btc.change); }
         };
-        ws.onclose = () => { reconnectTimer = setTimeout(connectWs, 5000); };
+        ws.onclose = () => { if (!disposed) reconnectTimer = setTimeout(connectWs, 5000); };
         ws.onerror = () => ws?.close();
       } catch { /* REST fallback above */ }
     };
@@ -62,10 +67,11 @@ export function SpotTrading() {
     });
     ro.observe(chartRef.current);
     return () => {
+      disposed = true;
       chart.remove();
       ro.disconnect();
-      ws?.close();
       clearTimeout(reconnectTimer);
+      if (ws) { ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
     };
   }, []);
 
@@ -86,7 +92,7 @@ export function SpotTrading() {
 
   return (
     <GlassPanel title="Spot Trading" className="col-span-2 animate-fade-in">
-      <div className="mb-2 flex items-baseline gap-3">
+      <div className="mb-2 flex flex-wrap items-baseline gap-3">
         <span className="text-lg font-bold">BTC/USDT</span>
         <span className="font-mono text-xl font-bold text-[var(--accent-cyan)]">${price.toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
         <span className={cn("text-sm font-mono", change >= 0 ? "text-[var(--accent-green)]" : "text-[var(--accent-red)]")}>
@@ -94,16 +100,17 @@ export function SpotTrading() {
         </span>
       </div>
       <div ref={chartRef} className="mb-3 w-full" />
+      {chartError && <p role="status" className="mb-2 text-xs text-[var(--accent-red)]">Simulation chart unavailable; try reloading this page.</p>}
       <div className="flex gap-2">
         <button onClick={() => setSide("buy")} className={cn("flex-1 rounded-lg py-2 text-sm font-bold transition-all", side === "buy" ? "bg-[var(--accent-green)] text-black" : "bg-[rgba(0,255,136,0.1)] text-[var(--accent-green)]")}>Buy</button>
         <button onClick={() => setSide("sell")} className={cn("flex-1 rounded-lg py-2 text-sm font-bold transition-all", side === "sell" ? "bg-[var(--accent-red)] text-white" : "bg-[rgba(255,68,102,0.1)] text-[var(--accent-red)]")}>Sell</button>
       </div>
-      <div className="mt-2 flex gap-2">
-        <select value={orderType} onChange={(e) => setOrderType(e.target.value)} className="input-field flex-1">
+      <div className="mt-2 flex flex-wrap gap-2">
+        <select aria-label="Order type" value={orderType} onChange={(e) => setOrderType(e.target.value)} className="input-field min-w-24 flex-1">
           <option value="limit">Limit</option>
           <option value="market">Market</option>
         </select>
-        <input value={amount} onChange={(e) => setAmount(e.target.value)} className="input-field flex-1" placeholder="Amount" />
+        <input aria-label="Order amount" value={amount} onChange={(e) => setAmount(e.target.value)} className="input-field min-w-24 flex-1" placeholder="Amount" />
         <button onClick={placeOrder} disabled={submitting} className="btn-primary btn-cefi px-4">Place Order</button>
       </div>
     </GlassPanel>

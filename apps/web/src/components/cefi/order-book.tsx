@@ -12,16 +12,25 @@ export function OrderBook({ pair = "BTC/USDT" }: { pair?: string }) {
   const [mid, setMid] = useState(0);
 
   useEffect(() => {
+    let disposed = false;
     const wsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000";
     let ws: WebSocket | null = null;
     let pollTimer: ReturnType<typeof setInterval>;
 
     const loadHttp = () => {
+      if (disposed) return;
       api.cefi.orderbook(pair).then((d) => {
+        if (disposed) return;
         setBids(d.bids); setAsks(d.asks);
         if (d.last_price) setMid(d.last_price);
         else if (d.bids[0]) setMid(d.bids[0].price);
       }).catch(() => {});
+    };
+
+    const startPolling = () => {
+      if (disposed || pollTimer) return;
+      loadHttp();
+      pollTimer = setInterval(loadHttp, 3000);
     };
 
     try {
@@ -32,13 +41,17 @@ export function OrderBook({ pair = "BTC/USDT" }: { pair?: string }) {
         if (d.asks) setAsks(d.asks);
         if (d.bids?.[0]) setMid(d.bids[0].price);
       };
-      ws.onerror = () => { ws?.close(); loadHttp(); pollTimer = setInterval(loadHttp, 3000); };
+      ws.onclose = startPolling;
+      ws.onerror = () => { if (!disposed) { ws?.close(); startPolling(); } };
     } catch {
-      loadHttp();
-      pollTimer = setInterval(loadHttp, 3000);
+      startPolling();
     }
 
-    return () => { ws?.close(); clearInterval(pollTimer); };
+    return () => {
+      disposed = true;
+      clearInterval(pollTimer);
+      if (ws) { ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
+    };
   }, [pair]);
 
   const maxBid = Math.max(...bids.map((b) => b.amount), 1);
