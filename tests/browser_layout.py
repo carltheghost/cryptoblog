@@ -79,13 +79,74 @@ def scroll_metrics(main):
       max: Math.max(0, element.scrollHeight - element.clientHeight)})""")
 
 
+def observe_keyboard_scroll(main, key):
+    """Observe native input/completion without changing event or scroll behavior."""
+    return main.evaluate("""(element, key) => {
+      element.__tessKeyboardScroll?.stop();
+      const controller = new AbortController();
+      const options = {capture: true, passive: true, signal: controller.signal};
+      const state = {keys: [], scrollEvents: 0, scrollEnds: 0, settled: false, events: []};
+      const keyEvents = [];
+      const describe = node => node ? {tag: node.tagName || node.nodeName,
+        id: node.id || null, label: node.getAttribute?.('aria-label') || null} : null;
+      const record = event => {
+        const row = {type: event.type, at: performance.now(), top: element.scrollTop};
+        state.events.push(row);
+        if (state.events.length > 24) state.events.shift();
+        return row;
+      };
+      const onKey = event => {
+        if (event.key !== key) return;
+        const row = {...record(event), key: event.key, code: event.code,
+          trusted: event.isTrusted, owner: event.target === element,
+          target: describe(event.target), defaultPrevented: event.defaultPrevented};
+        state.keys.push(row);
+        keyEvents.push({row, event});
+      };
+      document.addEventListener('keydown', onKey, options);
+      document.addEventListener('keyup', onKey, options);
+      element.addEventListener('scroll', event => {
+        if (event.target !== element) return;
+        state.scrollEvents++; state.settled = false; record(event);
+      }, options);
+      element.addEventListener('scrollend', event => {
+        if (event.target !== element) return;
+        state.scrollEnds++; state.settled = true; record(event);
+      }, options);
+      element.__tessKeyboardScroll = {state, stop: () => controller.abort(),
+        snapshot: () => ({...state, supported: 'onscrollend' in element,
+          // Read cancellation after dispatch, including later bubbling listeners.
+          keys: keyEvents.map(({row, event}) => ({...row, defaultPrevented: event.defaultPrevented})),
+          focused: document.activeElement === element, active: describe(document.activeElement),
+          documentFocused: document.hasFocus(),
+          selection: {type: getSelection()?.type, anchor: describe(getSelection()?.anchorNode)}})};
+      return 'onscrollend' in element;
+    }""", key)
+
+
+def keyboard_scroll_snapshot(main):
+    return main.evaluate("element => element.__tessKeyboardScroll?.snapshot()")
+
+
+def stop_keyboard_scroll_observer(main):
+    main.evaluate("""element => {
+      element.__tessKeyboardScroll?.stop();
+      delete element.__tessKeyboardScroll;
+    }""")
+
+
 def scroll_to_edge(page, main, key):
-    """Follow changed native extents using real keys within the original deadline."""
+    """Wait for native keyboard completion and the endpoint in the original deadline."""
     deadline = time.monotonic() + 30
     attempts = []
     for _ in range(4):
         previous = scroll_metrics(main)
+        # Even a fractional movement needs completion. The one-pixel tolerance
+        # belongs only to final geometry acceptance, not this no-motion decision.
+        already_at_edge = (previous["top"] >= previous["max"]
+                           if key == "End" else previous["top"] <= 0)
         try:
+            assert observe_keyboard_scroll(main, key), "Native scrollend is unavailable"
             remaining = max(1, int((deadline - time.monotonic()) * 1000))
             if time.monotonic() >= deadline:
                 raise TimeoutError("scroll deadline expired")
@@ -93,20 +154,37 @@ def scroll_to_edge(page, main, key):
             remaining = max(1, int((deadline - time.monotonic()) * 1000))
             if time.monotonic() >= deadline:
                 raise TimeoutError("scroll deadline expired")
-            # End's target is the extent at keydown. Native content/viewport
-            # updates can move that target while scrolling. A changed extent
-            # warrants another real key, not an assignment to scrollTop.
-            page.wait_for_function("""({key, previous}) => {
+            delivered = keyboard_scroll_snapshot(main)
+            assert delivered["focused"] and all(
+                any(event["type"] == kind and event["key"] == key
+                    and event["trusted"] and event["owner"]
+                    and not event["defaultPrevented"] for event in delivered["keys"])
+                for kind in ("keydown", "keyup")
+            ), f"Native key delivery was blocked or misdirected: {json.dumps(delivered)}"
+            # A rounded endpoint does not establish that a native keyboard
+            # animation has finished. Wait for scrollend before reversing or
+            # retrying a moved endpoint. A no-motion key emits no scrollend.
+            page.wait_for_function("""({key, previous, waitForEnd}) => {
               const main = document.querySelector('main');
+              const observed = main.__tessKeyboardScroll?.state;
               const max = Math.max(0, main.scrollHeight - main.clientHeight);
-              return (key === 'End' ? main.scrollTop >= max - 1 : main.scrollTop <= 1) ||
+              const endpointOrExtentChanged =
+                (key === 'End' ? main.scrollTop >= max - 1 : main.scrollTop <= 1) ||
                 main.scrollHeight !== previous.height || main.clientHeight !== previous.viewport;
-            }""", arg={"key": key, "previous": previous}, timeout=remaining)
+              const nativeComplete = !(waitForEnd || observed?.scrollEvents) ||
+                (observed?.scrollEnds > 0 && observed.settled);
+              return endpointOrExtentChanged && nativeComplete;
+            }""", arg={"key": key, "previous": previous,
+                       "waitForEnd": not already_at_edge}, timeout=remaining)
+            current = scroll_metrics(main)
+            observed = keyboard_scroll_snapshot(main)
         except Exception as error:
-            evidence = {"before": previous, "current": scroll_metrics(main), "attempts": attempts}
+            evidence = {"before": previous, "current": scroll_metrics(main), "attempts": attempts,
+                        "input": keyboard_scroll_snapshot(main)}
             raise AssertionError(f"Native {key} scroll failed: {json.dumps(evidence)}; {error}") from error
-        current = scroll_metrics(main)
-        attempts.append({"before": previous, "after": current})
+        finally:
+            stop_keyboard_scroll_observer(main)
+        attempts.append({"before": previous, "after": current, "input": observed})
         reached = (current["top"] >= current["max"] - 1
                    if key == "End" else current["top"] <= 1)
         if reached:

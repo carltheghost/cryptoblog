@@ -113,3 +113,32 @@ a separate stuck-owner fixture remains a failure with useful diagnostics.
 All six geometry/lifecycle tests pass. Application, hydration, API and canvas
 code are unchanged by this follow-up. A fresh browser run is required to
 confirm the actual Relics path and its downstream 4D proof.
+
+The following run completed Relics in every case and completed actual 4D
+activation at 320 pixels. It then isolated a different failure: Home left the
+focused native main at its unchanged bottom position after End. The 390-pixel
+cases stopped on Rewards; the 320-pixel case stopped after 4D activation.
+There were no page errors, no shifted horizontal bounds, and no application
+Home/End interception. These observations do not establish the browser's
+internal cause.
+
+The keyboard proof now observes the browser's native `scrollend` event before
+reversing a scroll that required movement. A rounded position at the endpoint
+is no longer treated as animation completion. Chromium documents this
+[completion boundary](https://developer.chrome.com/blog/scrollend-a-new-javascript-event)
+and distinguishes it from a key that causes no movement. Passive observers
+record trusted keydown/keyup delivery, the focused owner, late cancellation,
+scroll events and completion; they never prevent an event or set a position,
+and are removed after every attempt. The original endpoint, extent-retry and
+30-second requirements remain. Actual 4D receipt/state/paint and every geometry
+assertion remain in the browser path.
+
+Four new protocol regressions fail against the prior helpers and pass after
+the change: an unfinished scroll cannot authorize reversal, a missing native
+completion still fails, intercepted keys cannot pass a no-range case, and
+fractional movement near either endpoint still requires native completion.
+The one-pixel final tolerance is kept separate from the no-movement decision.
+All ten geometry/lifecycle tests and all 21 root tests pass locally. A Node
+EventTarget probe also executes the actual extracted observer and predicate,
+including cancellation and cleanup. These are fixture results, not Chromium
+proof; the real four-case browser gate must still verify this correction.
